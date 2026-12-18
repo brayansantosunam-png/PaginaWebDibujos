@@ -1619,7 +1619,7 @@ function selectSong(index) {
         
         navigator.mediaSession.metadata = new MediaMetadata({
             title: currentSong.title,
-            artist: currentSong.artist + '- Bruma - Pr. Marco',
+            artist: currentSong.artist + '- Bruma',
             album: 'Bruma', 
             artwork: [
                 
@@ -1637,6 +1637,15 @@ function selectSong(index) {
     playSong();
     scrollToActiveSong();
     updateMiniPlayerUI();
+    updateVisualClimate(currentSongIndex);
+
+    const isLastSong = songs[currentSongIndex]?.src === 'ser_parte.mp3' || currentSongIndex === songs.length - 1;
+    if (isLastSong) {
+        if (isLyricsMode) toggleLyricsMode();
+        startBrumaGravity();
+    } else {
+        stopBrumaGravity();
+    }
 }
 
 
@@ -2195,6 +2204,7 @@ function resetInactivityTimer() {
     if (ambientModeActive) {
         deactivateAmbientMode();
     }
+    document.querySelector('.fab-menu-container')?.classList.remove('open');
 }
 
 // Eventos que cuentan como "actividad" del usuario
@@ -2348,6 +2358,7 @@ function enableDarkMode() {
     document.body.classList.add('alt-theme');
     updateThemeColor();
     applyCurrentThemeColors();
+    if (typeof refreshClimateTheme === 'function') refreshClimateTheme();
 }
 
 function enableLightMode() {
@@ -2356,6 +2367,7 @@ function enableLightMode() {
     document.body.classList.remove('alt-theme');
     updateThemeColor();
     applyCurrentThemeColors();
+    if (typeof refreshClimateTheme === 'function') refreshClimateTheme();
 }
 
 function saveUserPreference(isDarkMode) {
@@ -2714,6 +2726,7 @@ document.addEventListener('DOMContentLoaded', () => {
     // 1. Observer: Vigila si el panel principal está visible
     if (glassPanel && mainNavList && miniPlayerNav) {
     const observer = new IntersectionObserver((entries) => {
+        if (gravityState.active) return;
         entries.forEach(entry => {
             
             const navLetra = document.getElementById('nav-item-letra');
@@ -2778,3 +2791,1168 @@ document.addEventListener('DOMContentLoaded', () => {
         document.body.classList.add('is-safari');
     }
 });
+
+/* --------------------------------------------------------------- Google Gravity (Final Bruma) --------------------------------------------------- */
+
+const GRAVITY_SELECTORS = [
+    '.header-menu .logo',
+    '.header-menu .nav__item',
+    '.header-menu .mini-player-nav',
+    '.header-menu .action-btn',
+    '.fab-btn.spotify-fab',
+    '.desktop-theme-fab',
+    '.profile-chapter-title',
+    '.shape-underlay',
+    '#main-avatar',
+    '#avatar-controls',
+    '.profile-description',
+    '.quote-container',
+    '#artist-image',
+    '.seekbar-container.new-seekbar',
+    '.sub-controls-new > button',
+    '.main-controls-new > button',
+    '.now-playing-header',
+    '.video-container-new',
+    '.global-toggles',
+    '.banner-wrapper',
+    '#asymmetric-grid .gallery-item',
+    '.astronaut-img-container',
+    '.astronaut-text-container p',
+    '.eye-pill-img',
+    '.gp-card',
+    '.gp-dots-container',
+    '#gp-prev-btn',
+    '#gp-next-btn',
+    '.cap3-grid .text-block',
+    '.cap3-grid .center-pill',
+    '#memory-widget',
+    '.footer-logo',
+    '.footer-copy'
+];
+
+const GRAVITY_CONTAINER_SELECTORS = [
+    '.header-menu',
+    '.nav__menu',
+    '.avatar-display',
+    '.glass-panel',
+    '.left-col-new',
+    '.top-left-card',
+    '.bottom-left-card',
+    '.right-col-new',
+    '.gallery-container',
+    '.astronaut-showcase',
+    '.gp-gallery-wrapper',
+    '.gp-scroll-container',
+    '.Capitulo03',
+    '.cap3-grid',
+    '.footer'
+];
+
+const GRAVITY_FADE_BG_SELECTORS = [
+    '#dynamic-cover',
+    '.video-blur-container'
+];
+
+const MAX_GRAVITY_BODIES = 32;
+
+const gravityState = {
+    active: false,
+    useMatter: false,
+    engine: null,
+    boundaries: [],
+    items: [],
+    pendingItems: [],
+    dissolvedContainers: [],
+    fadedBackgrounds: [],
+    playlistEl: null,
+    playlistOriginalStyle: '',
+    playlistPlaceholder: null,
+    rafId: null,
+    lastTime: 0,
+    dragConstraint: null,
+    draggedItem: null,
+    dragStartPos: null,
+    dragLastPos: null,
+    dragMoved: false,
+    blockNextClick: false,
+    handlers: null
+};
+
+function isElementVisibleForGravity(el, rect) {
+    if (!el || !rect) return false;
+    if (rect.width < 4 || rect.height < 4) return false;
+    if (el.closest('#playlist, #welcome-overlay, #ambient-overlay, #full-screen, #lottie-bruma-overlay')) {
+        return false;
+    }
+
+    let current = el;
+    while (current && current !== document.body) {
+        const style = getComputedStyle(current);
+        if (style.display === 'none' || style.visibility === 'hidden' || parseFloat(style.opacity) === 0) {
+            return false;
+        }
+        current = current.parentElement;
+    }
+    return true;
+}
+
+function createGravityPlaceholder(el, rect) {
+    const computed = getComputedStyle(el);
+    if (computed.position === 'fixed' || computed.position === 'absolute') {
+        return null;
+    }
+
+    const placeholder = document.createElement('div');
+    placeholder.className = 'gravity-placeholder';
+    placeholder.style.width = `${rect.width}px`;
+    placeholder.style.height = `${rect.height}px`;
+    placeholder.style.margin = computed.margin;
+    placeholder.style.flex = computed.flex;
+    placeholder.style.flexShrink = '0';
+    placeholder.style.gridColumn = computed.gridColumn;
+    placeholder.style.gridRow = computed.gridRow;
+    placeholder.style.alignSelf = computed.alignSelf;
+    placeholder.style.justifySelf = computed.justifySelf;
+    placeholder.style.visibility = 'hidden';
+    placeholder.style.pointerEvents = 'none';
+    placeholder.style.boxSizing = 'border-box';
+
+    if (el.parentNode) {
+        el.parentNode.insertBefore(placeholder, el);
+    }
+    return placeholder;
+}
+
+function rebuildMatterBoundaries() {
+    if (!gravityState.useMatter || !gravityState.engine || !window.Matter) return;
+    const { Bodies, Composite } = window.Matter;
+
+    if (gravityState.boundaries.length > 0) {
+        Composite.remove(gravityState.engine.world, gravityState.boundaries);
+    }
+
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const wallThickness = 120;
+    const opts = {
+        isStatic: true,
+        restitution: 0.4,
+        friction: 0.6
+    };
+
+    const floor = Bodies.rectangle(vw / 2, vh + wallThickness / 2, vw + wallThickness * 2, wallThickness, opts);
+    const leftWall = Bodies.rectangle(-wallThickness / 2, vh / 2, wallThickness, vh * 4, opts);
+    const rightWall = Bodies.rectangle(vw + wallThickness / 2, vh / 2, wallThickness, vh * 4, opts);
+
+    gravityState.boundaries = [floor, leftWall, rightWall];
+    Composite.add(gravityState.engine.world, gravityState.boundaries);
+}
+
+function removeOldestGravityBody() {
+    if (gravityState.items.length === 0) return;
+    const oldest = gravityState.items.shift();
+    if (!oldest) return;
+
+    if (gravityState.useMatter && gravityState.engine && window.Matter && oldest.body) {
+        window.Matter.Composite.remove(gravityState.engine.world, oldest.body);
+    }
+
+    oldest.el.classList.remove('gravity-falling-item', 'gravity-dragging');
+    oldest.el.style.cssText = oldest.originalStyle;
+    if (oldest.placeholder && oldest.placeholder.parentNode) {
+        oldest.placeholder.parentNode.removeChild(oldest.placeholder);
+    }
+}
+
+function spawnGravityBody(el, rect) {
+    if (gravityState.items.length >= MAX_GRAVITY_BODIES) {
+        removeOldestGravityBody();
+    }
+
+    const originalStyle = el.style.cssText;
+    const placeholder = createGravityPlaceholder(el, rect);
+
+    el.classList.add('gravity-falling-item');
+    el.style.position = 'fixed';
+    el.style.left = '0px';
+    el.style.top = '0px';
+    el.style.right = 'auto';
+    el.style.bottom = 'auto';
+    el.style.margin = '0px';
+    el.style.width = `${rect.width}px`;
+    el.style.height = `${rect.height}px`;
+    el.style.boxSizing = 'border-box';
+    el.style.transformOrigin = 'center center';
+    el.style.willChange = 'transform';
+    el.style.transform = `translate3d(${rect.left}px, ${rect.top}px, 0) rotate(0rad)`;
+
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+    const isCircular = (
+        el.classList.contains('btn-nav-3d') ||
+        el.classList.contains('spotify-fab') ||
+        el.classList.contains('desktop-theme-fab') ||
+        el.classList.contains('desc-profile-img')
+    ) && Math.abs(rect.width - rect.height) < 14;
+
+    let body = null;
+    if (gravityState.useMatter && window.Matter) {
+        const { Bodies, Body, Composite } = window.Matter;
+        const bodyOpts = {
+            restitution: 0.35,
+            friction: 0.45,
+            frictionAir: 0.008,
+            density: 0.002
+        };
+
+        if (isCircular) {
+            body = Bodies.circle(cx, cy, rect.width / 2, bodyOpts);
+        } else {
+            const radius = Math.min(8, rect.width * 0.15, rect.height * 0.15);
+            if (radius >= 2) {
+                bodyOpts.chamfer = { radius };
+            }
+            body = Bodies.rectangle(cx, cy, rect.width, rect.height, bodyOpts);
+        }
+
+        Body.setVelocity(body, {
+            x: (Math.random() - 0.5) * 1.8,
+            y: Math.random() * 0.5
+        });
+        Body.setAngularVelocity(body, (Math.random() - 0.5) * 0.035);
+        Composite.add(gravityState.engine.world, body);
+    } else {
+        body = {
+            x: cx,
+            y: cy,
+            vx: (Math.random() - 0.5) * 120,
+            vy: Math.random() * 40,
+            angle: 0,
+            va: (Math.random() - 0.5) * 1.6,
+            w: rect.width,
+            h: rect.height
+        };
+    }
+
+    const item = {
+        el,
+        rect,
+        width: rect.width,
+        height: rect.height,
+        originalStyle,
+        placeholder,
+        body
+    };
+    gravityState.items.push(item);
+    return item;
+}
+
+function stepFallbackPhysics(dtSec) {
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const gravityAccel = 1600;
+    const items = gravityState.items;
+
+    for (let i = 0; i < items.length; i++) {
+        const item = items[i];
+        const b = item.body;
+        if (gravityState.draggedItem === item) continue;
+
+        b.vy += gravityAccel * dtSec;
+        b.vx *= 0.995;
+        b.va *= 0.985;
+
+        b.x += b.vx * dtSec;
+        b.y += b.vy * dtSec;
+        b.angle += b.va * dtSec;
+
+        const halfW = b.w / 2;
+        const halfH = b.h / 2;
+
+        if (b.y + halfH > vh) {
+            b.y = vh - halfH;
+            b.vy = -b.vy * 0.35;
+            if (Math.abs(b.vy) < 35) b.vy = 0;
+            b.vx *= 0.85;
+            b.va *= 0.85;
+        }
+        if (b.x - halfW < 0) {
+            b.x = halfW;
+            b.vx = Math.abs(b.vx) * 0.4;
+        } else if (b.x + halfW > vw) {
+            b.x = vw - halfW;
+            b.vx = -Math.abs(b.vx) * 0.4;
+        }
+    }
+
+    for (let i = 0; i < items.length; i++) {
+        for (let j = i + 1; j < items.length; j++) {
+            const a = items[i].body;
+            const b = items[j].body;
+            const dx = b.x - a.x;
+            const dy = b.y - a.y;
+            const overlapX = (a.w + b.w) / 2 - Math.abs(dx);
+            const overlapY = (a.h + b.h) / 2 - Math.abs(dy);
+
+            if (overlapX > 0 && overlapY > 0) {
+                if (overlapX < overlapY) {
+                    const sign = dx < 0 ? -1 : 1;
+                    a.x -= sign * overlapX * 0.5;
+                    b.x += sign * overlapX * 0.5;
+                    const avgVx = (a.vx + b.vx) * 0.5;
+                    a.vx = avgVx - sign * 25;
+                    b.vx = avgVx + sign * 25;
+                } else {
+                    const sign = dy < 0 ? -1 : 1;
+                    a.y -= sign * overlapY * 0.5;
+                    b.y += sign * overlapY * 0.5;
+                    const avgVy = (a.vy + b.vy) * 0.5;
+                    a.vy = avgVy - sign * 15;
+                    b.vy = avgVy + sign * 15;
+                    a.va += (Math.random() - 0.5) * 0.15;
+                    b.va += (Math.random() - 0.5) * 0.15;
+                }
+            }
+        }
+    }
+}
+
+function renderGravityFrame(now) {
+    if (!gravityState.active) return;
+
+    const dtMs = Math.min(now - (gravityState.lastTime || now), 32);
+    gravityState.lastTime = now;
+
+    if (gravityState.useMatter && gravityState.engine && window.Matter) {
+        if (Math.abs(climateState.windX) > 0.15 || Math.abs(climateState.windY) > 0.15) {
+            for (let i = 0; i < gravityState.items.length; i++) {
+                const item = gravityState.items[i];
+                if (gravityState.draggedItem === item || !item.body) continue;
+                const b = item.body;
+                window.Matter.Body.applyForce(b, b.position, {
+                    x: climateState.windX * b.mass * 0.00018,
+                    y: climateState.windY * b.mass * 0.00011
+                });
+                window.Matter.Body.setAngularVelocity(
+                    b,
+                    b.angularVelocity + climateState.windX * 0.00042 * (0.7 + Math.random() * 0.6)
+                );
+            }
+        }
+        window.Matter.Engine.update(gravityState.engine, dtMs > 0 ? dtMs : 16.67);
+    } else {
+        const dtSec = (dtMs > 0 ? dtMs : 16.67) / 1000;
+        if (Math.abs(climateState.windX) > 0.15 || Math.abs(climateState.windY) > 0.15) {
+            for (let i = 0; i < gravityState.items.length; i++) {
+                const item = gravityState.items[i];
+                if (gravityState.draggedItem === item || !item.body) continue;
+                const b = item.body;
+                b.vx += climateState.windX * 26 * dtSec;
+                b.vy += climateState.windY * 16 * dtSec;
+                b.va += climateState.windX * 0.06 * dtSec;
+            }
+        }
+        stepFallbackPhysics(dtSec);
+    }
+
+    for (let i = 0; i < gravityState.items.length; i++) {
+        const item = gravityState.items[i];
+        const b = item.body;
+        const pos = gravityState.useMatter ? b.position : b;
+        const angle = b.angle || 0;
+        const tx = pos.x - item.width / 2;
+        const ty = pos.y - item.height / 2;
+        item.el.style.transform = `translate3d(${tx}px, ${ty}px, 0) rotate(${angle}rad)`;
+    }
+
+    gravityState.rafId = window.requestAnimationFrame(renderGravityFrame);
+}
+
+function checkPendingGravityElements() {
+    if (!gravityState.active || gravityState.pendingItems.length === 0) return;
+
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const remaining = [];
+
+    for (let i = 0; i < gravityState.pendingItems.length; i++) {
+        const el = gravityState.pendingItems[i];
+        const rect = el.getBoundingClientRect();
+        const inView = (
+            rect.bottom > 10 &&
+            rect.top < vh - 10 &&
+            rect.right > -40 &&
+            rect.left < vw + 40
+        );
+
+        if (inView && isElementVisibleForGravity(el, rect)) {
+            spawnGravityBody(el, rect);
+        } else {
+            remaining.push(el);
+        }
+    }
+
+    gravityState.pendingItems = remaining;
+}
+
+function attachGravityInteractionHandlers() {
+    const onPointerDown = (e) => {
+        if (!gravityState.active) return;
+        if (e.target.closest('#playlist')) return;
+
+        const fallingEl = e.target.closest('.gravity-falling-item');
+        if (!fallingEl) return;
+
+        const item = gravityState.items.find(entry => entry.el === fallingEl);
+        if (!item) return;
+
+        if (e.cancelable && e.pointerType === 'touch') {
+            e.preventDefault();
+        }
+
+        gravityState.draggedItem = item;
+        gravityState.dragStartPos = { x: e.clientX, y: e.clientY };
+        gravityState.dragLastPos = { x: e.clientX, y: e.clientY };
+        gravityState.dragMoved = false;
+        fallingEl.classList.add('gravity-dragging');
+
+        if (gravityState.useMatter && window.Matter && item.body) {
+            const { Constraint, Composite } = window.Matter;
+            const localPoint = {
+                x: e.clientX - item.body.position.x,
+                y: e.clientY - item.body.position.y
+            };
+            gravityState.dragConstraint = Constraint.create({
+                pointA: { x: e.clientX, y: e.clientY },
+                bodyB: item.body,
+                pointB: localPoint,
+                stiffness: 0.14,
+                damping: 0.12,
+                length: 0
+            });
+            Composite.add(gravityState.engine.world, gravityState.dragConstraint);
+        }
+    };
+
+    const onPointerMove = (e) => {
+        if (!gravityState.active || !gravityState.draggedItem) return;
+
+        const dxStart = e.clientX - gravityState.dragStartPos.x;
+        const dyStart = e.clientY - gravityState.dragStartPos.y;
+        if (Math.hypot(dxStart, dyStart) > 6) {
+            gravityState.dragMoved = true;
+        }
+
+        if (gravityState.useMatter && gravityState.dragConstraint) {
+            gravityState.dragConstraint.pointA.x = e.clientX;
+            gravityState.dragConstraint.pointA.y = e.clientY;
+        } else if (gravityState.draggedItem.body) {
+            const b = gravityState.draggedItem.body;
+            const dx = e.clientX - gravityState.dragLastPos.x;
+            const dy = e.clientY - gravityState.dragLastPos.y;
+            b.x += dx;
+            b.y += dy;
+            b.vx = dx * 35;
+            b.vy = dy * 35;
+        }
+
+        gravityState.dragLastPos = { x: e.clientX, y: e.clientY };
+    };
+
+    const onPointerUp = () => {
+        if (!gravityState.draggedItem) return;
+
+        if (gravityState.dragMoved) {
+            gravityState.blockNextClick = true;
+            setTimeout(() => {
+                gravityState.blockNextClick = false;
+            }, 80);
+        }
+
+        gravityState.draggedItem.el.classList.remove('gravity-dragging');
+        if (gravityState.useMatter && gravityState.engine && window.Matter && gravityState.dragConstraint) {
+            window.Matter.Composite.remove(gravityState.engine.world, gravityState.dragConstraint);
+        }
+
+        gravityState.dragConstraint = null;
+        gravityState.draggedItem = null;
+        gravityState.dragStartPos = null;
+        gravityState.dragLastPos = null;
+        gravityState.dragMoved = false;
+    };
+
+    const onClickCapture = (e) => {
+        if (gravityState.blockNextClick && !e.target.closest('#playlist')) {
+            e.preventDefault();
+            e.stopPropagation();
+            gravityState.blockNextClick = false;
+        }
+    };
+
+    const onResize = () => {
+        if (!gravityState.active) return;
+        rebuildMatterBoundaries();
+    };
+
+    const onScroll = () => {
+        checkPendingGravityElements();
+    };
+
+    window.addEventListener('pointerdown', onPointerDown, { passive: false });
+    window.addEventListener('pointermove', onPointerMove, { passive: true });
+    window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', onPointerUp);
+    window.addEventListener('click', onClickCapture, true);
+    window.addEventListener('resize', onResize);
+    window.addEventListener('scroll', onScroll, { passive: true });
+
+    gravityState.handlers = {
+        onPointerDown,
+        onPointerMove,
+        onPointerUp,
+        onClickCapture,
+        onResize,
+        onScroll
+    };
+}
+
+function startBrumaGravity() {
+    if (gravityState.active) return;
+
+    const playlistEl = document.getElementById('playlist');
+    if (!playlistEl) return;
+
+    if (ambientModeActive) {
+        deactivateAmbientMode();
+    }
+    document.querySelector('.fab-menu-container')?.classList.remove('open');
+
+    gravityState.active = true;
+    gravityState.useMatter = typeof window.Matter !== 'undefined';
+
+    if (gravityState.useMatter) {
+        gravityState.engine = window.Matter.Engine.create({
+            gravity: { x: 0, y: 1.15 }
+        });
+        rebuildMatterBoundaries();
+    }
+
+    // Fase 1: Medir todos los elementos antes de modificar el DOM
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const playlistRect = playlistEl.getBoundingClientRect();
+    const playlistInView = (
+        playlistRect.width > 0 &&
+        playlistRect.height > 0 &&
+        playlistRect.bottom > 60 &&
+        playlistRect.top < vh - 60
+    );
+
+    const seen = new Set();
+    const immediateMeasurements = [];
+    const pendingElements = [];
+
+    GRAVITY_SELECTORS.forEach(selector => {
+        document.querySelectorAll(selector).forEach(el => {
+            if (seen.has(el)) return;
+            seen.add(el);
+
+            const rect = el.getBoundingClientRect();
+            if (!isElementVisibleForGravity(el, rect)) return;
+
+            const isFixed = getComputedStyle(el).position === 'fixed' || Boolean(el.closest('.header-menu'));
+            const inHorizontalView = rect.right > -60 && rect.left < vw + 60;
+            const inVerticalView = isFixed || (rect.bottom > -120 && rect.top < vh + 120);
+
+            if (inVerticalView && inHorizontalView) {
+                immediateMeasurements.push({ el, rect });
+            } else if (inHorizontalView) {
+                pendingElements.push(el);
+            }
+        });
+    });
+
+    // Fase 2: Disolver contenedores para liberar position: fixed y evitar recortes
+    document.body.classList.add('gravity-active');
+
+    GRAVITY_CONTAINER_SELECTORS.forEach(selector => {
+        document.querySelectorAll(selector).forEach(container => {
+            container.classList.add('gravity-container-dissolve');
+            gravityState.dissolvedContainers.push(container);
+        });
+    });
+
+    GRAVITY_FADE_BG_SELECTORS.forEach(selector => {
+        document.querySelectorAll(selector).forEach(bg => {
+            bg.classList.add('gravity-fade-bg');
+            gravityState.fadedBackgrounds.push(bg);
+        });
+    });
+
+    // Fase 3: Mantener intacta la playlist en su lugar (o visible si estaba fuera de pantalla)
+    gravityState.playlistEl = playlistEl;
+    gravityState.playlistOriginalStyle = playlistEl.style.cssText;
+    gravityState.playlistPlaceholder = createGravityPlaceholder(playlistEl, playlistRect);
+
+    playlistEl.classList.add('gravity-playlist-pinned');
+    if (playlistInView) {
+        playlistEl.style.top = `${Math.max(12, playlistRect.top - 12)}px`;
+        playlistEl.style.left = `${Math.max(12, playlistRect.left - 12)}px`;
+        playlistEl.style.width = `${playlistRect.width + 24}px`;
+        playlistEl.style.height = `${playlistRect.height + 24}px`;
+        playlistEl.style.maxHeight = `${playlistRect.height + 24}px`;
+        playlistEl.style.margin = '0px';
+    } else {
+        playlistEl.classList.add('gravity-playlist-docked');
+    }
+
+    // Fase 4: Convertir elementos en cuerpos rígidos que caen
+    immediateMeasurements.forEach(({ el, rect }) => {
+        spawnGravityBody(el, rect);
+    });
+    gravityState.pendingItems = pendingElements;
+
+    attachGravityInteractionHandlers();
+    gravityState.lastTime = performance.now();
+    gravityState.rafId = window.requestAnimationFrame(renderGravityFrame);
+}
+
+function stopBrumaGravity() {
+    if (!gravityState.active) return;
+
+    gravityState.active = false;
+
+    if (gravityState.rafId) {
+        window.cancelAnimationFrame(gravityState.rafId);
+        gravityState.rafId = null;
+    }
+
+    if (gravityState.handlers) {
+        const h = gravityState.handlers;
+        window.removeEventListener('pointerdown', h.onPointerDown);
+        window.removeEventListener('pointermove', h.onPointerMove);
+        window.removeEventListener('pointerup', h.onPointerUp);
+        window.removeEventListener('pointercancel', h.onPointerUp);
+        window.removeEventListener('click', h.onClickCapture, true);
+        window.removeEventListener('resize', h.onResize);
+        window.removeEventListener('scroll', h.onScroll);
+        gravityState.handlers = null;
+    }
+
+    if (gravityState.useMatter && gravityState.engine && window.Matter) {
+        window.Matter.World.clear(gravityState.engine.world, false);
+        window.Matter.Engine.clear(gravityState.engine);
+    }
+
+    if (gravityState.playlistEl) {
+        gravityState.playlistEl.classList.remove('gravity-playlist-pinned', 'gravity-playlist-docked');
+        gravityState.playlistEl.style.cssText = gravityState.playlistOriginalStyle;
+    }
+    if (gravityState.playlistPlaceholder && gravityState.playlistPlaceholder.parentNode) {
+        gravityState.playlistPlaceholder.parentNode.removeChild(gravityState.playlistPlaceholder);
+    }
+
+    gravityState.items.forEach(item => {
+        item.el.classList.remove('gravity-falling-item', 'gravity-dragging');
+        item.el.style.cssText = item.originalStyle;
+        if (item.placeholder && item.placeholder.parentNode) {
+            item.placeholder.parentNode.removeChild(item.placeholder);
+        }
+    });
+
+    gravityState.dissolvedContainers.forEach(container => {
+        container.classList.remove('gravity-container-dissolve');
+    });
+
+    gravityState.fadedBackgrounds.forEach(bg => {
+        bg.classList.remove('gravity-fade-bg');
+    });
+
+    document.body.classList.remove('gravity-active');
+
+    gravityState.engine = null;
+    gravityState.boundaries = [];
+    gravityState.items = [];
+    gravityState.pendingItems = [];
+    gravityState.dissolvedContainers = [];
+    gravityState.fadedBackgrounds = [];
+    gravityState.playlistEl = null;
+    gravityState.playlistOriginalStyle = '';
+    gravityState.playlistPlaceholder = null;
+    gravityState.dragConstraint = null;
+    gravityState.draggedItem = null;
+    gravityState.dragMoved = false;
+    gravityState.blockNextClick = false;
+}
+
+/* --------------------------------------------------------------- Clima Visual, Ventana Empañada y Viento --------------------------------------------------- */
+
+const climateState = {
+    initialized: false,
+    progress: 0,
+    particleTargetCount: 0,
+    particles: [],
+    fogTargetOpacity: 0,
+    fogTextureCanvas: null,
+    lastWipeTime: 0,
+    lastWipePos: null,
+    windX: 0,
+    windY: 0,
+    lastWindPointer: null,
+    lastMotionAcc: null,
+    motionPermissionRequested: false,
+    rafId: null,
+    lastTime: 0
+};
+
+function clampNumber(val, min, max) {
+    return Math.max(min, Math.min(max, val));
+}
+
+function applyWindGust(gx, gy) {
+    climateState.windX = clampNumber(climateState.windX + gx, -45, 45);
+    climateState.windY = clampNumber(climateState.windY + gy, -25, 25);
+    ensureClimateLoopRunning();
+}
+
+function buildFrostTextureCanvas() {
+    const vw = window.innerWidth || 1280;
+    const vh = window.innerHeight || 720;
+    const off = document.createElement('canvas');
+    off.width = vw;
+    off.height = vh;
+    const ctx = off.getContext('2d');
+    if (!ctx) return off;
+
+    const isDark = document.body.classList.contains('dark-mode');
+    const baseFill = isDark ? 'rgba(138, 158, 184, 0.88)' : 'rgba(222, 232, 243, 0.90)';
+    ctx.fillStyle = baseFill;
+    ctx.fillRect(0, 0, vw, vh);
+
+    // Manchas suaves de condensación irregular sobre el vidrio frío
+    const blobCount = 34;
+    for (let i = 0; i < blobCount; i++) {
+        const x = Math.random() * vw;
+        const y = Math.random() * vh;
+        const r = Math.max(vw, vh) * (0.14 + Math.random() * 0.22);
+        const grad = ctx.createRadialGradient(x, y, r * 0.08, x, y, r);
+        if (isDark) {
+            grad.addColorStop(0, i % 2 === 0 ? 'rgba(182, 200, 222, 0.26)' : 'rgba(92, 112, 138, 0.22)');
+            grad.addColorStop(1, 'rgba(138, 158, 184, 0)');
+        } else {
+            grad.addColorStop(0, i % 2 === 0 ? 'rgba(255, 255, 255, 0.34)' : 'rgba(188, 206, 226, 0.24)');
+            grad.addColorStop(1, 'rgba(222, 232, 243, 0)');
+        }
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(x, y, r, 0, Math.PI * 2);
+        ctx.fill();
+    }
+
+    // Microgotas sutiles de escarcha/vapor
+    const speckCount = Math.min(280, Math.floor((vw * vh) / 5000));
+    ctx.fillStyle = isDark ? 'rgba(220, 235, 250, 0.14)' : 'rgba(255, 255, 255, 0.28)';
+    for (let i = 0; i < speckCount; i++) {
+        const sx = Math.random() * vw;
+        const sy = Math.random() * vh;
+        const sr = 0.6 + Math.random() * 1.8;
+        ctx.beginPath();
+        ctx.arc(sx, sy, sr, 0, Math.PI * 2);
+        ctx.fill();
+    }
+
+    return off;
+}
+
+function resizeClimateCanvases(preserveFog = true) {
+    const pCanvas = document.getElementById('climate-particles-canvas');
+    const fCanvas = document.getElementById('bruma-fog-canvas');
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+
+    if (pCanvas) {
+        pCanvas.width = vw;
+        pCanvas.height = vh;
+    }
+
+    if (fCanvas) {
+        let snapshot = null;
+        if (preserveFog && fCanvas.width > 0 && fCanvas.height > 0 && climateState.fogTargetOpacity > 0) {
+            snapshot = document.createElement('canvas');
+            snapshot.width = fCanvas.width;
+            snapshot.height = fCanvas.height;
+            snapshot.getContext('2d')?.drawImage(fCanvas, 0, 0);
+        }
+
+        fCanvas.width = vw;
+        fCanvas.height = vh;
+        climateState.fogTextureCanvas = buildFrostTextureCanvas();
+
+        const fCtx = fCanvas.getContext('2d');
+        if (fCtx) {
+            if (snapshot) {
+                fCtx.drawImage(snapshot, 0, 0, vw, vh);
+            } else if (climateState.fogTextureCanvas) {
+                fCtx.drawImage(climateState.fogTextureCanvas, 0, 0);
+            }
+        }
+    }
+}
+
+function wipeFogAtSegment(x1, y1, x2, y2, isTouch) {
+    if (climateState.fogTargetOpacity <= 0.02) return;
+    const fCanvas = document.getElementById('bruma-fog-canvas');
+    if (!fCanvas) return;
+    const ctx = fCanvas.getContext('2d');
+    if (!ctx) return;
+
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    const dist = Math.hypot(dx, dy);
+    const step = 10;
+    const steps = Math.max(1, Math.ceil(dist / step));
+    const radius = isTouch ? 54 : 44;
+
+    ctx.save();
+    ctx.globalCompositeOperation = 'destination-out';
+
+    for (let i = 0; i <= steps; i++) {
+        const t = i / steps;
+        const px = x1 + dx * t;
+        const py = y1 + dy * t;
+        const grad = ctx.createRadialGradient(px, py, radius * 0.15, px, py, radius);
+        grad.addColorStop(0, 'rgba(0, 0, 0, 0.95)');
+        grad.addColorStop(0.55, 'rgba(0, 0, 0, 0.55)');
+        grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(px, py, radius, 0, Math.PI * 2);
+        ctx.fill();
+    }
+
+    ctx.restore();
+    climateState.lastWipeTime = performance.now();
+    ensureClimateLoopRunning();
+}
+
+function createClimateParticle(vw, vh, spawnInside = true) {
+    const isVapor = Math.random() < 0.35;
+    return {
+        x: spawnInside ? Math.random() * vw : (Math.random() < 0.5 ? -20 : vw + 20),
+        y: spawnInside ? Math.random() * vh : Math.random() * vh,
+        r: isVapor ? (12 + Math.random() * 24) : (1.2 + Math.random() * 2.6),
+        vx: (Math.random() - 0.35) * (isVapor ? 14 : 20),
+        vy: isVapor ? (-4 - Math.random() * 8) : (6 + Math.random() * 14),
+        alpha: isVapor ? (0.04 + Math.random() * 0.08) : (0.22 + Math.random() * 0.35),
+        phase: Math.random() * Math.PI * 2,
+        speedFactor: 0.6 + Math.random() * 0.9,
+        kind: isVapor ? 'vapor' : 'ash'
+    };
+}
+
+function updateClimateParticles(dtSec, now) {
+    const pCanvas = document.getElementById('climate-particles-canvas');
+    if (!pCanvas) return;
+    const ctx = pCanvas.getContext('2d');
+    if (!ctx) return;
+
+    const vw = pCanvas.width;
+    const vh = pCanvas.height;
+    const target = climateState.particleTargetCount;
+
+    while (climateState.particles.length < target) {
+        climateState.particles.push(createClimateParticle(vw, vh, true));
+    }
+    if (climateState.particles.length > target) {
+        climateState.particles.length = target;
+    }
+
+    ctx.clearRect(0, 0, vw, vh);
+    if (target === 0) return;
+
+    const isDark = document.body.classList.contains('dark-mode');
+    const windX = climateState.windX;
+    const windY = climateState.windY;
+
+    for (let i = 0; i < climateState.particles.length; i++) {
+        const pt = climateState.particles[i];
+        const drift = Math.sin(now * 0.0008 + pt.phase) * 8;
+
+        pt.x += (pt.vx + drift + windX * (16 + pt.speedFactor * 14)) * dtSec;
+        pt.y += (pt.vy + windY * 6) * dtSec;
+
+        if (pt.x < -pt.r * 2 - 20) pt.x = vw + pt.r * 2 + 10;
+        if (pt.x > vw + pt.r * 2 + 20) pt.x = -pt.r * 2 - 10;
+        if (pt.y < -pt.r * 2 - 20) pt.y = vh + pt.r * 2 + 10;
+        if (pt.y > vh + pt.r * 2 + 20) pt.y = -pt.r * 2 - 10;
+
+        if (pt.kind === 'vapor') {
+            const grad = ctx.createRadialGradient(pt.x, pt.y, 0, pt.x, pt.y, pt.r);
+            const rgb = isDark ? '185, 205, 225' : '235, 242, 250';
+            grad.addColorStop(0, `rgba(${rgb}, ${pt.alpha})`);
+            grad.addColorStop(1, `rgba(${rgb}, 0)`);
+            ctx.fillStyle = grad;
+            ctx.beginPath();
+            ctx.arc(pt.x, pt.y, pt.r, 0, Math.PI * 2);
+            ctx.fill();
+        } else {
+            const rgb = isDark ? '210, 222, 236' : '115, 132, 152';
+            ctx.fillStyle = `rgba(${rgb}, ${pt.alpha})`;
+            ctx.beginPath();
+            ctx.arc(pt.x, pt.y, pt.r, 0, Math.PI * 2);
+            ctx.fill();
+        }
+    }
+}
+
+function updateFogRecondensation(dtMs, now) {
+    if (climateState.fogTargetOpacity <= 0.02) return;
+    if (now - climateState.lastWipeTime < 2400) return;
+
+    const fCanvas = document.getElementById('bruma-fog-canvas');
+    if (!fCanvas || !climateState.fogTextureCanvas) return;
+    const fCtx = fCanvas.getContext('2d');
+    if (!fCtx) return;
+
+    const alphaStep = Math.min(0.045, 0.016 * (dtMs / 16.67));
+    fCtx.save();
+    fCtx.globalCompositeOperation = 'source-over';
+    fCtx.globalAlpha = alphaStep;
+    fCtx.drawImage(climateState.fogTextureCanvas, 0, 0, fCanvas.width, fCanvas.height);
+    fCtx.restore();
+}
+
+function renderClimateLoop(now) {
+    const dtMs = Math.min(now - (climateState.lastTime || now), 50);
+    climateState.lastTime = now;
+    const dtSec = (dtMs > 0 ? dtMs : 16.67) / 1000;
+
+    // Decaimiento suave de la ráfaga de viento
+    climateState.windX *= Math.pow(0.93, dtMs / 16.67);
+    climateState.windY *= Math.pow(0.90, dtMs / 16.67);
+    if (Math.abs(climateState.windX) < 0.05) climateState.windX = 0;
+    if (Math.abs(climateState.windY) < 0.05) climateState.windY = 0;
+
+    updateClimateParticles(dtSec, now);
+    updateFogRecondensation(dtMs, now);
+
+    const needsContinue = (
+        climateState.particleTargetCount > 0 ||
+        climateState.fogTargetOpacity > 0.02 ||
+        Math.abs(climateState.windX) > 0.05 ||
+        Math.abs(climateState.windY) > 0.05
+    );
+
+    if (needsContinue) {
+        climateState.rafId = window.requestAnimationFrame(renderClimateLoop);
+    } else {
+        climateState.rafId = null;
+    }
+}
+
+function ensureClimateLoopRunning() {
+    if (!climateState.rafId) {
+        climateState.lastTime = performance.now();
+        climateState.rafId = window.requestAnimationFrame(renderClimateLoop);
+    }
+}
+
+function updateVisualClimate(songIndex) {
+    const total = songs.length;
+    const p = total > 1 ? clampNumber(songIndex / (total - 1), 0, 1) : 1;
+    const prevFogOpacity = climateState.fogTargetOpacity;
+    climateState.progress = p;
+
+    const tintOverlay = document.getElementById('climate-tint-overlay');
+    const pCanvas = document.getElementById('climate-particles-canvas');
+    const fCanvas = document.getElementById('bruma-fog-canvas');
+    const isDark = document.body.classList.contains('dark-mode');
+
+    // 1. Evolución de temperatura de color, brillo y contraste
+    if (tintOverlay) {
+        if (p <= 0.35) {
+            const warm = 1 - p / 0.35;
+            const tintAlpha = (isDark ? 0.07 : 0.11) * warm;
+            tintOverlay.style.background = `radial-gradient(circle at 50% 15%, rgba(255, 206, 134, ${tintAlpha.toFixed(3)}) 0%, rgba(255, 185, 110, ${(tintAlpha * 0.45).toFixed(3)}) 100%)`;
+            const filterVal = `contrast(${(1 + 0.04 * warm).toFixed(3)}) saturate(${(1 + 0.14 * warm).toFixed(3)}) brightness(${(1 + 0.04 * warm).toFixed(3)}) sepia(${(0.08 * warm).toFixed(3)})`;
+            tintOverlay.style.backdropFilter = filterVal;
+            tintOverlay.style.webkitBackdropFilter = filterVal;
+        } else {
+            const cold = (p - 0.35) / 0.65;
+            const tintAlpha = (isDark ? 0.25 : 0.20) * cold;
+            const rgb = isDark ? '74, 102, 138' : '116, 145, 180';
+            tintOverlay.style.background = `linear-gradient(180deg, rgba(${rgb}, ${(tintAlpha * 0.85).toFixed(3)}) 0%, rgba(${rgb}, ${tintAlpha.toFixed(3)}) 100%)`;
+            const filterVal = `contrast(${(1 - 0.14 * cold).toFixed(3)}) saturate(${(1 - 0.28 * cold).toFixed(3)}) brightness(${(1 - 0.06 * cold).toFixed(3)})`;
+            tintOverlay.style.backdropFilter = filterVal;
+            tintOverlay.style.webkitBackdropFilter = filterVal;
+        }
+    }
+
+    // 2. Partículas lentas (vapor / ceniza suave desde la mitad en adelante)
+    if (p < 0.30) {
+        climateState.particleTargetCount = 0;
+        if (pCanvas) pCanvas.style.opacity = '0';
+    } else {
+        const pFactor = (p - 0.30) / 0.70;
+        climateState.particleTargetCount = Math.round(8 + pFactor * 48);
+        if (pCanvas) pCanvas.style.opacity = String(clampNumber(0.35 + pFactor * 0.65, 0, 1));
+    }
+
+    // 3. Ventana empañada (cero al inicio, ligera en mitad, densa al final)
+    let fogOpacity = 0;
+    if (p >= 0.42 && p < 1) {
+        fogOpacity = 0.10 + ((p - 0.42) / 0.58) * 0.32;
+    } else if (p >= 1) {
+        fogOpacity = 0.70;
+    }
+    climateState.fogTargetOpacity = fogOpacity;
+
+    if (fCanvas) {
+        fCanvas.style.opacity = fogOpacity.toFixed(3);
+        if (fogOpacity > 0.02 && prevFogOpacity <= 0.02) {
+            if (!climateState.fogTextureCanvas) {
+                climateState.fogTextureCanvas = buildFrostTextureCanvas();
+            }
+            const fCtx = fCanvas.getContext('2d');
+            if (fCtx && climateState.fogTextureCanvas) {
+                fCtx.clearRect(0, 0, fCanvas.width, fCanvas.height);
+                fCtx.drawImage(climateState.fogTextureCanvas, 0, 0, fCanvas.width, fCanvas.height);
+            }
+        } else if (fogOpacity >= 0.65 && prevFogOpacity < 0.65) {
+            // Al entrar a la canción final, cerramos suavemente el empañado denso
+            const fCtx = fCanvas.getContext('2d');
+            if (fCtx && climateState.fogTextureCanvas) {
+                fCtx.save();
+                fCtx.globalCompositeOperation = 'source-over';
+                fCtx.globalAlpha = 0.85;
+                fCtx.drawImage(climateState.fogTextureCanvas, 0, 0, fCanvas.width, fCanvas.height);
+                fCtx.restore();
+            }
+        }
+    }
+
+    ensureClimateLoopRunning();
+}
+
+function refreshClimateTheme() {
+    if (!climateState.initialized) return;
+    climateState.fogTextureCanvas = buildFrostTextureCanvas();
+    const fCanvas = document.getElementById('bruma-fog-canvas');
+    if (fCanvas && climateState.fogTargetOpacity > 0.02) {
+        const fCtx = fCanvas.getContext('2d');
+        if (fCtx && climateState.fogTextureCanvas) {
+            fCtx.save();
+            fCtx.globalCompositeOperation = 'source-atop';
+            fCtx.drawImage(climateState.fogTextureCanvas, 0, 0, fCanvas.width, fCanvas.height);
+            fCtx.restore();
+        }
+    }
+    updateVisualClimate(currentSongIndex);
+}
+
+function requestMotionPermissionOnce() {
+    if (climateState.motionPermissionRequested) return;
+    climateState.motionPermissionRequested = true;
+
+    if (typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function') {
+        DeviceMotionEvent.requestPermission().catch(() => {});
+    }
+}
+
+function initClimateSystem() {
+    if (climateState.initialized) return;
+    climateState.initialized = true;
+
+    resizeClimateCanvases(false);
+    updateVisualClimate(currentSongIndex);
+
+    window.addEventListener('resize', () => {
+        resizeClimateCanvases(true);
+    });
+
+    let lastPointerMoveTime = 0;
+    let lastTouchPos = null;
+
+    window.addEventListener('pointerdown', (e) => {
+        requestMotionPermissionOnce();
+        climateState.lastWipePos = { x: e.clientX, y: e.clientY };
+        climateState.lastWindPointer = { x: e.clientX, y: e.clientY, time: performance.now() };
+        wipeFogAtSegment(e.clientX, e.clientY, e.clientX, e.clientY, e.pointerType === 'touch');
+    }, { passive: true });
+
+    window.addEventListener('pointermove', (e) => {
+        const now = performance.now();
+        lastPointerMoveTime = now;
+        const prevWipe = climateState.lastWipePos || { x: e.clientX, y: e.clientY };
+        wipeFogAtSegment(prevWipe.x, prevWipe.y, e.clientX, e.clientY, e.pointerType === 'touch');
+        climateState.lastWipePos = { x: e.clientX, y: e.clientY };
+
+        if (climateState.lastWindPointer) {
+            const dt = Math.max(8, now - climateState.lastWindPointer.time);
+            const vx = (e.clientX - climateState.lastWindPointer.x) / dt;
+            const vy = (e.clientY - climateState.lastWindPointer.y) / dt;
+            const speed = Math.hypot(vx, vy);
+
+            if (gravityState.active && !gravityState.draggedItem && (Math.abs(vx) > 1.15 || speed > 1.35)) {
+                const liftY = Math.min(0, vy * 2.4) - Math.abs(vx) * 1.4;
+                applyWindGust(vx * 5.2, liftY);
+            }
+        }
+        climateState.lastWindPointer = { x: e.clientX, y: e.clientY, time: now };
+    }, { passive: true });
+
+    window.addEventListener('touchmove', (e) => {
+        if (!e.touches || e.touches.length !== 1) return;
+        const now = performance.now();
+        if (now - lastPointerMoveTime < 35) return;
+
+        const t = e.touches[0];
+        const prev = lastTouchPos || { x: t.clientX, y: t.clientY, time: now };
+        wipeFogAtSegment(prev.x, prev.y, t.clientX, t.clientY, true);
+
+        const dt = Math.max(8, now - prev.time);
+        const vx = (t.clientX - prev.x) / dt;
+        const vy = (t.clientY - prev.y) / dt;
+        if (gravityState.active && !gravityState.draggedItem && Math.hypot(vx, vy) > 1.25) {
+            applyWindGust(vx * 5.0, Math.min(0, vy * 2.2) - Math.abs(vx) * 1.3);
+        }
+
+        lastTouchPos = { x: t.clientX, y: t.clientY, time: now };
+    }, { passive: true });
+
+    const resetStroke = () => {
+        climateState.lastWipePos = null;
+        climateState.lastWindPointer = null;
+        lastTouchPos = null;
+    };
+    window.addEventListener('pointerup', resetStroke, { passive: true });
+    window.addEventListener('pointercancel', resetStroke, { passive: true });
+    window.addEventListener('blur', resetStroke);
+
+    window.addEventListener('devicemotion', (e) => {
+        if (!gravityState.active) return;
+        const acc = (e.acceleration && e.acceleration.x !== null)
+            ? e.acceleration
+            : e.accelerationIncludingGravity;
+        if (!acc || acc.x === null) return;
+
+        const now = performance.now();
+        if (climateState.lastMotionAcc) {
+            const dx = (acc.x || 0) - climateState.lastMotionAcc.x;
+            const dy = (acc.y || 0) - climateState.lastMotionAcc.y;
+            const mag = Math.hypot(dx, dy);
+
+            if (mag > 8.5 && now - climateState.lastMotionAcc.time < 250) {
+                applyWindGust(clampNumber(dx * 2.4, -32, 32), -Math.min(18, Math.abs(dy) * 0.9));
+            }
+        }
+
+        climateState.lastMotionAcc = {
+            x: acc.x || 0,
+            y: acc.y || 0,
+            time: now
+        };
+    });
+}
+
+document.addEventListener('DOMContentLoaded', initClimateSystem);

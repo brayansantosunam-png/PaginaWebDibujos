@@ -4631,4 +4631,128 @@ body.dark-mode .fs-bg-blur {
         bottom: auto !important; 
         top: 60px; 
     }
-}   
+}
+
+/* ------------------------------------------------------------- Google Gravity (Final Bruma) --------------------------------------------------*/
+
+body.gravity-active .nav__indicator {
+    opacity: 0 !important;
+    visibility: hidden !important;
+}
+
+.gravity-container-dissolve {
+    background: transparent !important;
+    background-image: none !important;
+    border-color: transparent !important;
+    box-shadow: none !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    filter: none !important;
+    transform: none !important;
+    overflow: visible !important;
+    pointer-events: none !important;
+}
+
+.gravity-container-dissolve::before,
+.gravity-container-dissolve::after {
+    opacity: 0 !important;
+    pointer-events: none !important;
+}
+
+.gravity-fade-bg {
+    opacity: 0 !important;
+    transition: opacity 0.8s ease !important;
+    pointer-events: none !important;
+}
+
+.gravity-falling-item {
+    transition: none !important;
+    animation: none !important;
+    pointer-events: auto !important;
+    user-select: none !important;
+    -webkit-user-select: none !important;
+    touch-action: none !important;
+    cursor: grab !important;
+    z-index: 9000 !important;
+}
+
+.gravity-falling-item.gravity-dragging {
+    cursor: grabbing !important;
+    z-index: 9200 !important;
+}
+
+.gravity-falling-item img {
+    -webkit-user-drag: none;
+    user-drag: none;
+}
+
+#playlist.new-playlist-style.gravity-playlist-pinned {
+    position: fixed !important;
+    z-index: 9500 !important;
+    pointer-events: auto !important;
+    overflow-y: auto !important;
+    background: var(--dyn-card-bg, rgba(255, 255, 255, 0.22)) !important;
+    backdrop-filter: blur(22px) saturate(150%) !important;
+    -webkit-backdrop-filter: blur(22px) saturate(150%) !important;
+    border: 1px solid rgba(255, 255, 255, 0.22) !important;
+    border-radius: 30px !important;
+    padding: 12px !important;
+    box-shadow: 0 12px 35px rgba(0, 0, 0, 0.18) !important;
+    transition: background-color 0.4s ease, box-shadow 0.4s ease !important;
+}
+
+#playlist.new-playlist-style.gravity-playlist-docked {
+    top: 50% !important;
+    right: 24px !important;
+    left: auto !important;
+    transform: translateY(-50%) !important;
+    width: min(360px, calc(100vw - 32px)) !important;
+    height: min(360px, 55dvh) !important;
+    max-height: 55dvh !important;
+}
+
+@media screen and (max-width: 768px) {
+    #playlist.new-playlist-style.gravity-playlist-docked {
+        top: auto !important;
+        bottom: 20px !important;
+        right: 50% !important;
+        transform: translateX(50%) !important;
+        width: calc(100vw - 32px) !important;
+        height: 210px !important;
+        max-height: 210px !important;
+    }
+}
+
+/* ------------------------------------------------------------- Clima Visual, Partículas y Ventana Empañada --------------------------------------------------*/
+
+.climate-tint-overlay {
+    position: fixed;
+    inset: 0;
+    width: 100vw;
+    height: 100dvh;
+    pointer-events: none;
+    z-index: 9994;
+    transition: background 1.6s ease, backdrop-filter 1.6s ease, -webkit-backdrop-filter 1.6s ease;
+}
+
+.climate-particles-canvas {
+    position: fixed;
+    inset: 0;
+    width: 100vw;
+    height: 100dvh;
+    pointer-events: none;
+    z-index: 9995;
+    opacity: 0;
+    transition: opacity 1.5s ease;
+}
+
+.bruma-fog-canvas {
+    position: fixed;
+    inset: 0;
+    width: 100vw;
+    height: 100dvh;
+    pointer-events: none;
+    z-index: 9996;
+    opacity: 0;
+    transition: opacity 1.8s ease;
+}

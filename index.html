@@ -8,6 +8,7 @@
         <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined" rel="stylesheet">
         <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/remixicon/4.2.0/remixicon.min.css">
         <script src="https://cdnjs.cloudflare.com/ajax/libs/bodymovin/5.12.2/lottie.min.js"></script>
+        <script src="https://cdnjs.cloudflare.com/ajax/libs/matter-js/0.20.0/matter.min.js"></script>
         <title>Bruma | Para Marco</title>
         <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
         <meta name="theme-color" content="#FFFFFF99">
@@ -165,9 +166,9 @@
                             <p class="desc-phrase">Y entrégame esos labios rotos ♩.</p>
                             
                             <h1 id="collapsible-text" class="text-collapsed">
-                                <span class="visible-text">Desde mi verdad, fui honesto casi todo el tiempo. Y aunque mis sentimientos y la forma de expresarlos no nacieron en el mejor de los lugares, y algunas veces actué de manera impulsiva</span>
+                                <span class="visible-text">En tiempos de afectos líquidos, resulta difícil ser indiferente a un cariño que insiste en ser sólido</span>
                                 <span class="read-more-trigger">...</span>
-                                <span class="hidden-text">este cariño e interés por ti siempre fueron reales. Hay una frase de Kevin Kaarl que me gusta: 'escapa de vivir allá, llorando en tu habitación '; no precisamente porque me hayas dejado de importar, sino por propia tranquilidad. Al principio quizás hubo algo de transferencia, luego cambio. No extraño el contexto donde te conocí, aunque a ti en ocasiones si. Si es que te vuelvo a conocer, que sea desde un lugar mucho más sano y libre. No culpo a nadie por sentir, de mi parte puedo decir con certeza que sí te quise bonito, no miento ni exagero al decirte 'TQM 🫰🏼'. No me detengo, sigo viviendo y construyendo.</span>
+                                <span class="hidden-text">;ninguna técnica de afrontamiento hace más sencillo dejar de quererte.</span>
                             </h1>
                         </div>
                         
@@ -425,6 +426,11 @@
                 </button>
             </div>
         </div>
+        <!-- Evolución del clima visual, partículas y ventana empañada -->
+        <div id="climate-tint-overlay" class="climate-tint-overlay"></div>
+        <canvas id="climate-particles-canvas" class="climate-particles-canvas"></canvas>
+        <canvas id="bruma-fog-canvas" class="bruma-fog-canvas"></canvas>
+
         <!-- Efecto de Bruma de Lottie -->
         <div id="lottie-bruma-overlay" class="lottie-bruma-overlay">
             
